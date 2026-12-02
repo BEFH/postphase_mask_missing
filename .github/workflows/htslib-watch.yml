@@ -15,7 +15,7 @@ jobs:
       new_tag: ${{ steps.check.outputs.new_tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -38,6 +38,8 @@ jobs:
           BASE_VER="${LATEST_BASE:-v0.1.0}"
           NEW_TAG="${BASE_VER}-htslib-${HTSLIB_TAG}"
 
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$NEW_TAG" -m "Release ${NEW_TAG} (htslib ${HTSLIB_TAG})"
           git push origin "$NEW_TAG"
           echo "Created tag: ${NEW_TAG}"

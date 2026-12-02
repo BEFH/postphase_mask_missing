@@ -33,48 +33,36 @@ jobs:
         include:
           - os: ubuntu-latest
             platform: linux-x86_64
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-26.04-arm
             platform: linux-aarch64
           - os: macos-latest
             platform: macos-aarch64
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Set up micromamba with htslib and bcftools
-        uses: mamba-org/setup-micromamba@v2
+      - name: Set up bcftools for tests
+        uses: mamba-org/setup-micromamba@v3
         with:
-          environment-name: build-env
+          environment-name: test-env
           create-args: >-
             -c conda-forge
             -c bioconda
-            c-compiler
-            make
-            htslib
             bcftools
 
-      - name: Build and run tests
-        shell: bash -el {0}
-        run: |
-          micromamba activate build-env
-          make clean
-          make test
-
-      - name: Build portable release binaries (static libhts)
-        if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      - name: Build static htslib and run tests
         shell: bash
         run: |
           TAG_NAME="${{ inputs.tag || github.ref_name }}"
-          VERSION="${TAG_NAME#v}"
-
           if [[ "$TAG_NAME" =~ -htslib-([0-9]+\.[0-9]+(\.[0-9]+)?)$ ]]; then
             HTSLIB_VER="${BASH_REMATCH[1]}"
           else
             HTSLIB_VER=$(curl -fsSL https://api.github.com/repos/samtools/htslib/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)
           fi
+          echo "HTSLIB_VER=${HTSLIB_VER}" >> "$GITHUB_ENV"
 
           curl -fsSL "https://github.com/samtools/htslib/releases/download/${HTSLIB_VER}/htslib-${HTSLIB_VER}.tar.bz2" -o htslib.tar.bz2
           tar -xjf htslib.tar.bz2
@@ -83,16 +71,12 @@ jobs:
           make -j4 lib-static
           popd
 
-          STAGE_DIR="dist/postphase_mask_missing-${VERSION}-${{ matrix.platform }}"
-          # Use system compiler (not conda's) so no micromamba RPATH/libz is embedded;
-          # add micromamba's bin to PATH only so `make test` can find `bcftools`.
-          export PATH="${PATH}:${HOME}/micromamba/envs/build-env/bin"
+          # Only put bcftools on PATH for `make test`; keep system compiler/zlib
+          export PATH="${PATH}:${HOME}/micromamba/envs/test-env/bin"
           make clean
           make test HTSLIB_DIR="htslib-${HTSLIB_VER}"
-          make install PREFIX="${PWD}/${STAGE_DIR}" HTSLIB_DIR="htslib-${HTSLIB_VER}"
 
-          # Verify libhts is statically linked and no micromamba path leaked
-          for bin in "${STAGE_DIR}/bin/mask_missing" "${STAGE_DIR}/bin/mask_missing_par"; do
+          for bin in mask_missing mask_missing_par; do
             if command -v ldd >/dev/null 2>&1; then
               ldd "$bin"
               ! ldd "$bin" | grep -qE 'libhts|micromamba'
@@ -102,7 +86,17 @@ jobs:
             fi
           done
 
+      - name: Package release archive
+        if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          TAG_NAME="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG_NAME#v}"
+          STAGE_DIR="dist/postphase_mask_missing-${VERSION}-${{ matrix.platform }}"
+          make install PREFIX="${PWD}/${STAGE_DIR}" HTSLIB_DIR="htslib-${HTSLIB_VER}"
+
           cp README.md LICENCE.md "${STAGE_DIR}/"
+          mkdir -p dist
           tar -C dist -czf "dist/postphase_mask_missing-${VERSION}-${{ matrix.platform }}.tar.gz" \
             "postphase_mask_missing-${VERSION}-${{ matrix.platform }}"
           if command -v sha256sum >/dev/null 2>&1; then
@@ -113,7 +107,7 @@ jobs:
 
       - name: Upload build artifact
         if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.platform }}
           path: |
@@ -126,13 +120,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           files: |
@@ -159,7 +153,7 @@ jobs:
 
       - name: Checkout repository
         if: steps.check_token.outputs.enabled == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
