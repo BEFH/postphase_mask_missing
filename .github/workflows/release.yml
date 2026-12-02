@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*'
+      - '[0-9]*'
   pull_request:
     branches:
       - main
@@ -57,7 +58,7 @@ jobs:
         shell: bash
         run: |
           TAG_NAME="${{ inputs.tag || github.ref_name }}"
-          if [[ "$TAG_NAME" =~ -htslib-([0-9]+\.[0-9]+(\.[0-9]+)?)$ ]]; then
+          if [[ "$TAG_NAME" =~ ^v?([0-9]+\.[0-9]+(\.[0-9]+)?)([a-zA-Z].*)?$ ]]; then
             HTSLIB_VER="${BASH_REMATCH[1]}"
           else
             HTSLIB_VER=$(curl -fsSL https://api.github.com/repos/samtools/htslib/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)
@@ -87,7 +88,7 @@ jobs:
           done
 
       - name: Package release archive
-        if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: inputs.tag != '' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           TAG_NAME="${{ inputs.tag || github.ref_name }}"
@@ -106,7 +107,7 @@ jobs:
           fi
 
       - name: Upload build artifact
-        if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: inputs.tag != '' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.platform }}
@@ -116,7 +117,7 @@ jobs:
 
   release:
     needs: build-and-test
-    if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v')
+    if: inputs.tag != '' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
@@ -136,7 +137,7 @@ jobs:
 
   bioconda-pr:
     needs: release
-    if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v')
+    if: inputs.tag != '' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - name: Check if BIOCONDA_TOKEN is configured
@@ -179,6 +180,7 @@ jobs:
           mkdir -p recipes/postphase-mask-missing
           sed \
             -e "s|__VERSION__|${VERSION}|g" \
+            -e "s|__TAG__|${TAG_NAME}|g" \
             -e "s|__SHA256__|${SHA256}|g" \
             -e "s|__REPO__|${{ github.repository }}|g" \
             ../packaging/bioconda/meta.yaml > recipes/postphase-mask-missing/meta.yaml
