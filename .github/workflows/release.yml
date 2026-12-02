@@ -1,0 +1,204 @@
+name: Build, Test, and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (optional, defaults to GITHUB_REF_NAME)'
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - os: macos-latest
+            platform: macos-aarch64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Set up micromamba with htslib and bcftools
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: build-env
+          create-args: >-
+            -c conda-forge
+            -c bioconda
+            c-compiler
+            make
+            htslib
+            bcftools
+
+      - name: Build and run tests
+        shell: bash -el {0}
+        run: |
+          micromamba activate build-env
+          make clean
+          make test
+
+      - name: Build portable release binaries (static libhts)
+        if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          TAG_NAME="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG_NAME#v}"
+
+          if [[ "$TAG_NAME" =~ -htslib-([0-9]+\.[0-9]+(\.[0-9]+)?)$ ]]; then
+            HTSLIB_VER="${BASH_REMATCH[1]}"
+          else
+            HTSLIB_VER=$(curl -fsSL https://api.github.com/repos/samtools/htslib/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)
+          fi
+
+          curl -fsSL "https://github.com/samtools/htslib/releases/download/${HTSLIB_VER}/htslib-${HTSLIB_VER}.tar.bz2" -o htslib.tar.bz2
+          tar -xjf htslib.tar.bz2
+          pushd "htslib-${HTSLIB_VER}"
+          ./configure --disable-bz2 --disable-lzma --disable-libcurl --disable-gcs --disable-s3 --disable-plugins
+          make -j4 lib-static
+          popd
+
+          STAGE_DIR="dist/postphase_mask_missing-${VERSION}-${{ matrix.platform }}"
+          # Use system compiler (not conda's) so no micromamba RPATH/libz is embedded;
+          # add micromamba's bin to PATH only so `make test` can find `bcftools`.
+          export PATH="${PATH}:${HOME}/micromamba/envs/build-env/bin"
+          make clean
+          make test HTSLIB_DIR="htslib-${HTSLIB_VER}"
+          make install PREFIX="${PWD}/${STAGE_DIR}" HTSLIB_DIR="htslib-${HTSLIB_VER}"
+
+          # Verify libhts is statically linked and no micromamba path leaked
+          for bin in "${STAGE_DIR}/bin/mask_missing" "${STAGE_DIR}/bin/mask_missing_par"; do
+            if command -v ldd >/dev/null 2>&1; then
+              ldd "$bin"
+              ! ldd "$bin" | grep -qE 'libhts|micromamba'
+            else
+              otool -L "$bin"
+              ! otool -L "$bin" | grep -qE 'libhts|micromamba'
+            fi
+          done
+
+          cp README.md LICENCE.md "${STAGE_DIR}/"
+          tar -C dist -czf "dist/postphase_mask_missing-${VERSION}-${{ matrix.platform }}.tar.gz" \
+            "postphase_mask_missing-${VERSION}-${{ matrix.platform }}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd dist && sha256sum "postphase_mask_missing-${VERSION}-${{ matrix.platform }}.tar.gz" > "postphase_mask_missing-${VERSION}-${{ matrix.platform }}.tar.gz.sha256")
+          else
+            (cd dist && shasum -a 256 "postphase_mask_missing-${VERSION}-${{ matrix.platform }}.tar.gz" > "postphase_mask_missing-${VERSION}-${{ matrix.platform }}.tar.gz.sha256")
+          fi
+
+      - name: Upload build artifact
+        if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+
+  release:
+    needs: build-and-test
+    if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            artifacts/*.tar.gz
+            artifacts/*.sha256
+          generate_release_notes: true
+
+  bioconda-pr:
+    needs: release
+    if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check if BIOCONDA_TOKEN is configured
+        id: check_token
+        env:
+          BIOCONDA_TOKEN: ${{ secrets.BIOCONDA_TOKEN }}
+        run: |
+          if [ -n "$BIOCONDA_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "BIOCONDA_TOKEN secret not set; skipping automated Bioconda PR."
+          fi
+
+      - name: Checkout repository
+        if: steps.check_token.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Open or update Bioconda recipe PR
+        if: steps.check_token.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.BIOCONDA_TOKEN }}
+        run: |
+          TAG_NAME="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG_NAME#v}"
+          TARBALL_URL="https://github.com/${{ github.repository }}/archive/refs/tags/${TAG_NAME}.tar.gz"
+          curl -fsSL "$TARBALL_URL" -o source.tar.gz
+          SHA256=$(sha256sum source.tar.gz | awk '{print $1}')
+
+          FORK_OWNER="${{ github.repository_owner }}"
+          BRANCH="postphase-mask-missing-${VERSION}"
+
+          gh repo sync "${FORK_OWNER}/bioconda-recipes" --branch master || true
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${FORK_OWNER}/bioconda-recipes.git" bioconda-recipes
+          cd bioconda-recipes
+          git checkout -b "$BRANCH"
+
+          mkdir -p recipes/postphase-mask-missing
+          sed \
+            -e "s|__VERSION__|${VERSION}|g" \
+            -e "s|__SHA256__|${SHA256}|g" \
+            -e "s|__REPO__|${{ github.repository }}|g" \
+            ../packaging/bioconda/meta.yaml > recipes/postphase-mask-missing/meta.yaml
+          cp ../packaging/bioconda/build.sh recipes/postphase-mask-missing/build.sh
+
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor }}@users.noreply.github.com"
+          git add recipes/postphase-mask-missing
+          git commit -m "Update postphase-mask-missing to ${VERSION}"
+          git push -u origin "$BRANCH" --force
+
+          gh pr create \
+            --repo bioconda/bioconda-recipes \
+            --head "${FORK_OWNER}:${BRANCH}" \
+            --base master \
+            --title "Update postphase-mask-missing to ${VERSION}" \
+            --body "Automated release PR for \`${{ github.repository }}\` \`${TAG_NAME}\`."

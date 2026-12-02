@@ -1,16 +1,22 @@
 ifeq ($(origin CC),default)
 CC = gcc
 endif
-CPPFLAGS ?= -Iinclude
+ifdef HTSLIB_DIR
+PKG_CPPFLAGS := -Iinclude -I$(HTSLIB_DIR)
+PKG_LIBS := $(HTSLIB_DIR)/libhts.a -lz -lm -lpthread
+else
+PKG_CPPFLAGS := -Iinclude
+PKG_LIBS := -lhts -lpthread
+endif
 CFLAGS ?= -O3 -Wall -Wextra
-LDFLAGS ?= -lhts -lpthread
+PREFIX ?= /usr/local
 SHELL := /bin/bash
 
 SRC_DIR := src
 BUILD_DIR := build
 TARGETS := mask_missing mask_missing_par
 
-.PHONY: all test clean
+.PHONY: all install test clean
 
 all: $(TARGETS)
 
@@ -18,13 +24,17 @@ $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
 $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c include/mask_common.h | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+	$(CC) $(PKG_CPPFLAGS) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 mask_missing: $(BUILD_DIR)/mask_missing.o $(BUILD_DIR)/mask_common.o
-	$(CC) $(CFLAGS) $^ $(LDFLAGS) -o $@
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(PKG_LIBS) -o $@
 
 mask_missing_par: $(BUILD_DIR)/mask_missing_par.o $(BUILD_DIR)/mask_common.o
-	$(CC) $(CFLAGS) $^ $(LDFLAGS) -o $@
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(PKG_LIBS) -o $@
+
+install: all
+	install -d "$(DESTDIR)$(PREFIX)/bin"
+	install -m 755 $(TARGETS) "$(DESTDIR)$(PREFIX)/bin"
 
 test: all
 	@set -euo pipefail; \

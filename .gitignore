@@ -1,0 +1,5 @@
+build/
+dist/
+*.o
+mask_missing
+mask_missing_par

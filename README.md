@@ -1,4 +1,4 @@
-# bcf_readd_missings
+# postphase_mask_missing
 
 Tools to mask variants per-sample in the output of phasing tools such as SHAPEIT5 that impute missing genotypes where that behavior is not desired.
 
