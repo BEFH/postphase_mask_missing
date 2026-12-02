@@ -1,0 +1,30 @@
+##fileformat=VCFv4.2
+##contig=<ID=chr1,length=100000>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1	S2	S3
+chr1	1000	.	A	G	.	PASS	.	GT	0/0	./.	0/1
+chr1	1500	.	C	T	.	PASS	.	GT	0/1	0/0	1/1
+chr1	2000	.	G	A	.	PASS	.	GT	1/1	0/1	0/0
+chr1	3000	.	T	C	.	PASS	.	GT	0/0	1/0	./.
+chr1	4000	.	A	T	.	PASS	.	GT	0/1	0/1	1/1
+chr1	5000	.	C	G	.	PASS	.	GT	0/0	0/0	0/0
+chr1	6000	.	G	T	.	PASS	.	GT	./.	1/1	0/1
+chr1	7000	.	T	A	.	PASS	.	GT	1/0	0/0	0/1
+chr1	8000	.	A	C	.	PASS	.	GT	0/0	1/1	1/0
+chr1	9000	.	C	A	.	PASS	.	GT	0/1	./.	0/0
+chr1	10000	.	G	C	.	PASS	.	GT	1/1	1/0	0/1
+chr1	11000	.	T	G	.	PASS	.	GT	0/0	0/1	1/1
+chr1	12000	.	A	G	.	PASS	.	GT	0/1	./.	0/1
+chr1	13000	.	C	T	.	PASS	.	GT	1/1	1/1	0/0
+chr1	14000	.	G	A	.	PASS	.	GT	0/0	0/0	1/0
+chr1	15000	.	T	C	.	PASS	.	GT	0/1	1/1	0/1
+chr1	16000	.	A	T	.	PASS	.	GT	./.	0/0	0/0
+chr1	17000	.	C	G	.	PASS	.	GT	1/0	0/1	1/1
+chr1	18000	.	G	T	.	PASS	.	GT	0/0	1/1	0/0
+chr1	19000	.	T	A	.	PASS	.	GT	0/1	0/0	./.
+chr1	20000	.	A	C	.	PASS	.	GT	1/1	0/1	./.
+chr1	21000	.	C	A	.	PASS	.	GT	0/0	1/0	0/1
+chr1	22000	.	G	C	.	PASS	.	GT	0/1	1/1	1/0
+chr1	23000	.	T	G	.	PASS	.	GT	./.	0/1	0/0
+chr1	24000	.	A	G	.	PASS	.	GT	1/0	0/0	1/1
+chr1	25000	.	C	T	.	PASS	.	GT	./.	1/1	0/1
